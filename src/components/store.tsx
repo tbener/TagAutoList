@@ -12,6 +12,7 @@ import {
 } from "react";
 import * as api from "@/app/actions";
 import { cleanName, sameName } from "@/lib/names";
+import { readCache, writeCache } from "@/lib/cache";
 import * as ops from "@/lib/ops";
 import type { Snapshot } from "@/lib/tree";
 
@@ -22,6 +23,8 @@ type Store = {
   snap: Snapshot;
   /** Saves still in flight. */
   pending: number;
+  /** Fetching the latest from the server: what is on screen may change. */
+  refreshing: boolean;
   /** A message when a save failed and the app reloaded from the server. */
   notice: string | null;
   addTag(name: string): Result;
@@ -73,37 +76,69 @@ function newId() {
  * to local state first, then saved in the background, strictly in order.
  * If a save fails, the app reloads from the server and says so.
  */
-export function DataProvider({ initial, children }: { initial: Snapshot; children: ReactNode }) {
-  const [snap, setSnap] = useState(initial);
+const EMPTY: Snapshot = { tags: [], items: [], links: [] };
+
+export function DataProvider({ userId, children }: { userId: string; children: ReactNode }) {
+  // null until a saved copy on this device or the server has answered.
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const ref = useRef(initial); // always-current copy for synchronous reads
+  const ref = useRef(EMPTY); // always-current copy for synchronous reads
+  const touched = useRef(0); // counts local changes, so a stale server answer is never applied over them
+  const cacheTimer = useRef<number | undefined>(undefined);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const inflight = useRef(0);
   const dirty = useRef(false);
   const lastSync = useRef(Date.now());
 
-  const commit = useCallback((next: Snapshot) => {
-    ref.current = next;
-    setSnap(next);
-  }, []);
+  const commit = useCallback(
+    (next: Snapshot) => {
+      ref.current = next;
+      setSnap(next);
+      // Keep this device's copy current (batched, so a burst of changes writes once).
+      window.clearTimeout(cacheTimer.current);
+      cacheTimer.current = window.setTimeout(() => writeCache(userId, ref.current), 400);
+    },
+    [userId],
+  );
 
   const resync = useCallback(async () => {
+    const mark = touched.current;
+    setRefreshing(true);
     try {
       const fresh = await api.loadSnapshot();
       lastSync.current = Date.now();
-      if (inflight.current === 0) commit(fresh);
-      else dirty.current = true; // new saves started meanwhile — reload again after them
+      setFailed(false);
+      if (inflight.current === 0 && touched.current === mark) commit(fresh);
+      else if (inflight.current > 0) dirty.current = true; // saves running: reload again after them
+      else {
+        // Changed locally while this answer was on its way (already saved): ask again.
+        setRefreshing(false);
+        return resync();
+      }
     } catch {
-      /* offline: keep what we have */
+      // Offline or the server failed: keep what we have (and say so if there is nothing to show).
+      if (ref.current === EMPTY) setFailed(true);
     }
+    setRefreshing(false);
   }, [commit]);
+
+  // Open from this device's saved copy at once, then refresh from the server.
+  useEffect(() => {
+    const saved = readCache(userId);
+    if (saved) commit(saved);
+    void resync();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   /** Queue a server call; calls run one at a time, in the order made. */
   const save = useCallback(
     (call: () => Promise<ServerResult>) => {
+      touched.current++;
       inflight.current++;
       setPending((p) => p + 1);
       chain.current = chain.current.then(async () => {
@@ -164,8 +199,9 @@ export function DataProvider({ initial, children }: { initial: Snapshot; childre
       ref.current.tags.some((t) => t.id !== exceptId && sameName(t.name, name));
 
     return {
-      snap,
+      snap: snap ?? EMPTY,
       pending,
+      refreshing,
       notice,
 
       addTag(name) {
@@ -299,7 +335,31 @@ export function DataProvider({ initial, children }: { initial: Snapshot; childre
         save(() => api.restoreCompletion(itemId, tagId));
       },
     };
-  }, [snap, pending, notice, toast, commit, save]);
+  }, [snap, pending, refreshing, notice, toast, commit, save]);
+
+  // Nothing saved here and the server hasn't answered yet (the very first open).
+  if (!snap)
+    return (
+      <div className="grid min-h-dvh place-items-center px-6 text-center">
+        <div>
+          <p className="text-xl font-semibold tracking-tight">
+            Tag<span className="text-accent">Auto</span>List
+          </p>
+          <p className="mt-2 text-sm text-muted">
+            {failed ? "Couldn’t reach the server." : "Loading your lists…"}
+          </p>
+          {failed && (
+            <button
+              type="button"
+              onClick={() => void resync()}
+              className="mt-4 rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-accent-soft"
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      </div>
+    );
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

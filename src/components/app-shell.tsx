@@ -28,7 +28,7 @@ import { useData } from "./store";
  */
 export function AppShell({ footer, children }: { footer: ReactNode; children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
-  const { pending, notice, toast } = useData();
+  const { pending, refreshing, notice, toast } = useData();
   const pathname = usePathname();
   const search = useSearchParams();
 
@@ -65,6 +65,16 @@ export function AppShell({ footer, children }: { footer: ReactNode; children: Re
           {children}
         </main>
       </div>
+
+      {refreshing && (
+        <div
+          role="status"
+          className="glass pointer-events-none fixed right-3 top-3 z-30 flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium text-muted shadow-sm md:top-4"
+        >
+          <span className="size-2 animate-pulse rounded-full bg-accent" />
+          Updating…
+        </div>
+      )}
 
       {notice && (
         <div
