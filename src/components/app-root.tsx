@@ -5,7 +5,6 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { isRememberable, landingTarget, rememberView } from "@/lib/landing";
 import type { Release } from "@/lib/changelog";
-import type { Snapshot } from "@/lib/tree";
 import { AppShell } from "./app-shell";
 import { AboutView } from "./views/about-view";
 import { ChangelogView } from "./views/changelog-view";
@@ -23,16 +22,16 @@ import { DataProvider } from "./store";
  * The route files only exist so deep links and refreshes resolve.
  */
 export function AppRoot({
-  initial,
+  userId,
   footer,
   releases,
 }: {
-  initial: Snapshot;
+  userId: string;
   footer: ReactNode;
   releases: Release[];
 }) {
   return (
-    <DataProvider initial={initial}>
+    <DataProvider userId={userId}>
       <Suspense fallback={null}>
         <Shell footer={footer} releases={releases} />
       </Suspense>
