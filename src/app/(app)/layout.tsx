@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { LogOut } from "lucide-react";
+import { Suspense } from "react";
 import { signOut } from "@/auth";
 import { AppRoot } from "@/components/app-root";
 import { parseChangelog } from "@/lib/changelog";
@@ -21,8 +22,30 @@ function loadReleases() {
  * runs the whole app from memory. The pages below only exist so URLs resolve;
  * the client picks the view (see components/app-root.tsx).
  */
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
+export default function AppLayout({ children }: { children: React.ReactNode }) {
   void children;
+  // The shell paints at once; the data (which may wait on a sleeping database) streams in.
+  return (
+    <Suspense fallback={<Waking />}>
+      <Loaded />
+    </Suspense>
+  );
+}
+
+function Waking() {
+  return (
+    <div className="grid min-h-dvh place-items-center px-6 text-center">
+      <div>
+        <p className="text-xl font-semibold tracking-tight">
+          Tag<span className="text-accent">Auto</span>List
+        </p>
+        <p className="mt-2 text-sm text-muted">Loading your lists…</p>
+      </div>
+    </div>
+  );
+}
+
+async function Loaded() {
   const user = await requireUser();
   const snap = await getSnapshot(user.id);
 

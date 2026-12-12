@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { cache } from "react";
 import { db } from "@/db";
 import { itemTags, items, tags } from "@/db/schema";
@@ -12,7 +12,8 @@ import type { Snapshot } from "./tree";
 export const getSnapshot = cache(async function getSnapshot(
   userId: string,
 ): Promise<Snapshot> {
-  const [tagRows, itemRows] = await Promise.all([
+  // One parallel round trip (the database is far away, so round trips are what cost).
+  const [tagRows, itemRows, linkRows] = await Promise.all([
     db
       .select({ id: tags.id, name: tags.name, position: tags.position, parentId: tags.parentId })
       .from(tags)
@@ -27,17 +28,16 @@ export const getSnapshot = cache(async function getSnapshot(
       })
       .from(items)
       .where(eq(items.userId, userId)),
+    db
+      .select({
+        itemId: itemTags.itemId,
+        tagId: itemTags.tagId,
+        completedAt: itemTags.completedAt,
+        position: itemTags.position,
+      })
+      .from(itemTags)
+      .innerJoin(items, eq(items.id, itemTags.itemId))
+      .where(eq(items.userId, userId)),
   ]);
-  const linkRows = tagRows.length
-    ? await db
-        .select()
-        .from(itemTags)
-        .where(
-          inArray(
-            itemTags.tagId,
-            tagRows.map((t) => t.id),
-          ),
-        )
-    : [];
   return { tags: tagRows, items: itemRows, links: linkRows };
 });
